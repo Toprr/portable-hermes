@@ -1,9 +1,10 @@
 # How Portable Hermes works
 
 Hermes Agent is built to be installed into a user profile. These are the places where that assumption
-breaks on a removable drive, and what the scripts do about each one. Hermes' own code is never
+breaks on a removable drive, and what the scripts do about each one. The Hermes checkout is never
 patched: everything is done with environment variables, Hermes' own commands and its official
-installer and updater.
+installer and updater. The one exception is a switch in the temporary build copy of the Webapp
+(section 3).
 
 ## 1. Everything in one folder (`scripts\portable-env.ps1`)
 
@@ -55,13 +56,23 @@ there. The products are bundles, so at runtime only `ui-tui\dist`, `hermes_cli\w
 Hermes' freshness check (`scripts\build\freshness.mjs`) then reports the interfaces as current. The
 Webapp build is skipped when `data\.portable-webapp-build.json` already names the current commit.
 
+**Local models in the Webapp:** the browser never gets the Desktop App's `localModelsEnabled` flag, so
+the Webapp would hide the Local Models settings and the downloads in the model picker. Before building,
+`build-webapp.ps1` sets the flag to `true` in `apps\desktop\src\store\local-models-flag.ts` of the
+temporary copy only; the checkout stays untouched. If upstream changes that line, the script prints a
+warning and builds without the switch.
+
 ## 4. Updates (`scripts\update.ps1`)
 
-`hermes update --yes` (Hermes' transactional updater with its own backup), then
-`hermes pm install git`, then the two builds above. Hermes' in-place Node build during the update
-fails on exFAT; that warning is expected and the builds replace it.
+`hermes update --yes` (Hermes' transactional updater with its own backup), then the local model
+engines, then `hermes pm install git`, then the two builds above, then the add-ons. Hermes' in-place
+Node build during the update fails on exFAT; that warning is expected and the builds replace it.
 
-Before that, `scripts\clear-git-locks.ps1` (also run by `setup.ps1`) removes Git's own lock files
+**Local model engines:** a Hermes update can pin a newer llama.cpp without replacing the installed one.
+`update.ps1` reads `hermes pm doctor` and runs `hermes pm install llamacpp-<variant>` for every engine
+it reports as outdated. Engines that were never installed are left alone.
+
+Before the update, `scripts\clear-git-locks.ps1` (also run by `setup.ps1`) removes Git's own lock files
 (`index.lock`, `HEAD.lock`, `refs\...\*.lock` and similar) that an interrupted run left behind. A lock
 counts as stale only when it is older than two minutes and no Git process from this folder runs.
 Hermes' own lock files in `.git` (`hermes-update.lock` and others) are never touched.
@@ -86,6 +97,11 @@ then does not rebuild its environment (which would need internet and minutes).
 without it Hermes would treat the moved folder as unconfigured and fall back to `stable`.
 `start.ps1` sets `terminal.cwd` to `workspace\` for every bot (`hermes -p <bot> config set`), not only
 the main profile, so the agents keep working in the folder after a move.
+
+Each chat also stores its own working folder (`state.db`, `sessions.cwd`), and Hermes refuses a folder
+that no longer exists. `relocate.ps1` moves the ones inside the old root to the new root, for the main
+profile and every bot; other folders stay as they are. This does not lift the credential binding in
+section 6.
 
 ## 6. Chats and the drive letter (`scripts\launcher.ps1`)
 

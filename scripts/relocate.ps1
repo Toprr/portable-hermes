@@ -16,6 +16,33 @@ function Get-InstallKey([string]$sourceDir) {
     return (-join ($bytes | ForEach-Object { $_.ToString("x2") })).Substring(0, 16)
 }
 
+# Every chat stores its working folder (state.db, table sessions, column cwd); Hermes refuses to
+# run a chat whose folder no longer exists. Moves the chats inside the old root to the new root.
+function Update-SessionFolders([string]$oldRoot, [string]$newRoot) {
+    $pyDir = Get-ChildItem ([IO.Path]::Combine($env:HERMES_HOME, "tools")) -Directory -Filter "python-*" -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1
+    if (-not $pyDir) { Write-Warning "Portable Python not found: chats keep their old working folder."; return }
+    $code = @'
+import glob, os, sqlite3, sys
+old, new, home = sys.argv[1:4]
+for db in [os.path.join(home, 'state.db')] + glob.glob(os.path.join(home, 'profiles', '*', 'state.db')):
+    if not os.path.isfile(db):
+        continue
+    con = sqlite3.connect(db, timeout=30)
+    try:
+        n = con.execute('UPDATE sessions SET cwd = ? || substr(cwd, ?) WHERE lower(cwd) = lower(?) OR lower(substr(cwd, 1, ?)) = lower(?)',
+                        (new, len(old) + 1, old, len(old) + 1, old + os.sep)).rowcount
+        con.commit()
+        if n:
+            print('  %d chat folder(s) moved in %s' % (n, db))
+    except sqlite3.OperationalError as e:
+        print('  skipped %s: %s' % (db, e))
+    finally:
+        con.close()
+'@
+    & ([IO.Path]::Combine($pyDir.FullName, "python.exe")) -I -c $code $oldRoot $newRoot $env:HERMES_HOME
+    if ($LASTEXITCODE) { Write-Warning "Could not update the chats' working folders (exit $LASTEXITCODE)." }
+}
+
 try {
     $marker  = [IO.Path]::Combine($env:HERMES_HOME, ".portable-root")
     $newRoot = $env:HERMES_PORTABLE_ROOT
@@ -75,6 +102,7 @@ try {
                 '${1}' + ($newRoot + "\hermes-agent").Replace('$', '$$'), [Text.RegularExpressions.RegexOptions]::IgnoreCase)
             if ($fixed -ne $text) { [IO.File]::WriteAllText($f, $fixed, $utf8) }
         }
+        Update-SessionFolders $oldRoot $newRoot
         Write-Host "[OK] Paths updated ($($files.Count + $configs.Count) files checked)." -ForegroundColor Green
         # The official launchers (hermes-agent\.hermes\bin and data\bin, used by the desktop app,
         # the gateway and Hermes' own relaunches) embed the source path: re-create them with

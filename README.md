@@ -6,8 +6,9 @@ keep working, and update it with Hermes' own updater.
 
 **This is not Hermes itself.** It is a set of PowerShell/batch scripts around the unmodified official
 Hermes Agent. The scripts download Hermes with Nous Research's official installer, keep everything
-inside one folder and fix the things that break when Hermes lives on a removable exFAT drive. Hermes'
-source code is never changed, so every official update works.
+inside one folder and fix the things that break when Hermes lives on a removable exFAT drive. The
+Hermes source in the folder is never changed, so official updates apply cleanly. The only difference is
+one switch in the temporary build copy of the Webapp (see [Local models](#local-models)).
 
 > Not affiliated with Nous Research, Tailscale or any app mentioned here. All credit for Hermes Agent
 > goes to Nous Research and its contributors.
@@ -38,7 +39,7 @@ source code is never changed, so every official update works.
 - Internet during setup and updates
 - A drive formatted as **NTFS or exFAT**. FAT32 cannot hold files over 4 GB (local models).
 
-Last tested with **Hermes Agent v0.23.4** (`main` channel, November 2026). Hermes changes quickly and
+Last tested with **Hermes Agent v1.1.1** (`main` channel, December 2026). Hermes changes quickly and
 these scripts rely on its installer stages and build scripts, so a newer Hermes version can break setup
 or updates. If that happens, please [open an issue](https://github.com/Toprr/portable-hermes/issues).
 
@@ -75,6 +76,7 @@ Webapp, the same way as in a normal Hermes install.
 | `Setup.bat` | First-time setup, or repair (safe to run again). |
 | `Remote-Access.bat` | Turns on remote access over Tailscale (optional). |
 | `Webapp-Password.bat` | Sets the username and password the Webapp asks for on other devices. |
+| `install.ps1` | The one-command installer from [Install](#install). Not needed once Portable Hermes is set up. |
 
 The Webapp runs at `http://127.0.0.1:9120`. Other interfaces: `scripts\start.ps1 -Ui dashboard` for
 the admin dashboard, `-Ui cli` for the classic command line. `scripts\hermes.ps1 <args>` is the
@@ -99,7 +101,8 @@ PC you set up on does it keep the current letter.
 
 To use another letter, write it (for example `P:`) into `data\home-drive.txt` before your first chat.
 `scripts\relocate.ps1` also repairs Hermes' install paths and keeps the update channel when the folder
-is started from another location anyway.
+is started from another location anyway. It also points the chats' working folders at the new location;
+the binding to the data folder's path described above stays, so keep using the home drive.
 
 ## Remote access (optional)
 
@@ -133,12 +136,20 @@ Hermes' built-in **Local Models** feature works as well (Settings → Providers 
 server starts when Hermes needs it and unloads idle models by itself. It needs a GPU with enough
 memory; NVIDIA uses the CUDA build.
 
+Hermes shows the Local Models settings and downloads only in its Desktop App. `scripts\build-webapp.ps1`
+turns them on for the Webapp too, only in the temporary build copy: the Hermes checkout stays untouched.
+If a new Hermes version changes that line, the build prints a warning and goes on without the switch.
+
 ## Updates
 
 `Update.bat` (or the Update button) runs the official `hermes update` on the channel chosen at setup
 (`main` = every new commit of the official repository), then rebuilds the terminal UI, the dashboard
 and the Webapp. Only check: `scripts\update.ps1 -Check`. To follow published releases instead:
 `scripts\hermes.ps1 update --set-channel stable`.
+
+A Hermes update can require a newer llama.cpp but leaves the installed engine as it is, and new model
+formats may then fail to load. `Update.bat` therefore also installs the matching version of every
+outdated local model engine. If you never installed one, nothing is downloaded.
 
 On exFAT, Hermes' own in-place Node build reports a symlink error during the update. That is
 expected: the scripts build the same interfaces in a temporary copy right after it.

@@ -22,7 +22,7 @@ $head = (& git -C $src rev-parse HEAD).Trim()
 if ($LASTEXITCODE) { throw "Could not read the Hermes source version (git rev-parse)." }
 if (-not $Force -and (Test-Path (Join-Path $out "index.html")) -and (Test-Path $stamp)) {
     $built = Get-Content -Raw $stamp | ConvertFrom-Json
-    if ($built.commit -eq $head) { Write-Host "[OK] Webapp is up to date ($($head.Substring(0, 12)))."; exit 0 }
+    if ($built.commit -eq $head -and $null -ne $built.localModels) { Write-Host "[OK] Webapp is up to date ($($head.Substring(0, 12)))."; exit 0 }
 }
 
 $hostTemp = Join-Path $env:SystemDrive "Users\$env:USERNAME\AppData\Local\Temp"
@@ -31,6 +31,21 @@ $stage = Join-Path $hostTemp ("hermes-webapp-build-" + [guid]::NewGuid().ToStrin
 Write-Host "-> Copying the source to a temporary build folder: $stage"
 robocopy $src $stage /MIR /NFL /NDL /NJH /NJS /NP /XD node_modules .hermes .build __pycache__ release dist dist-webapp | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "robocopy failed ($LASTEXITCODE)" }
+
+# Local models in the Webapp: the browser bridge never sets the Desktop App's launch flag
+# "localModelsEnabled". Without it the Webapp lists local models that are already set up, but hides
+# their management (Settings page, downloads in the model picker, status) although the gateway
+# serves /api/local-models. Turned on in the build copy only (the checkout stays untouched, so
+# Hermes updates never conflict); if upstream changes the line, the build goes on without it.
+$flagFile = Join-Path $stage "apps\desktop\src\store\local-models-flag.ts"
+$flagFrom = "window.hermesDesktop?.localModelsEnabled === true"
+$flagText = if (Test-Path $flagFile) { [IO.File]::ReadAllText($flagFile) } else { "" }
+$localModels = $flagText.Contains($flagFrom)
+if ($localModels) {
+    [IO.File]::WriteAllText($flagFile, $flagText.Replace($flagFrom, "true"), (New-Object Text.UTF8Encoding $false))
+} else {
+    Write-Warning "Local models switch not found in local-models-flag.ts (Hermes changed it): the Webapp may hide the local model settings and downloads."
+}
 
 try {
     $env:CI = "1"
@@ -51,7 +66,7 @@ try {
         $fixed = $text.Replace($stage.Replace('\', '\\'), $src.Replace('\', '\\')).Replace($stage, $src)
         if ($fixed -ne $text) { [IO.File]::WriteAllText($_.FullName, $fixed, (New-Object Text.UTF8Encoding $false)) }
     }
-    [IO.File]::WriteAllText($stamp, (@{ commit = $head; builtAt = (Get-Date).ToString("s") } | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
+    [IO.File]::WriteAllText($stamp, (@{ commit = $head; localModels = $localModels; builtAt = (Get-Date).ToString("s") } | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
 } finally {
     Write-Host "-> Removing the temporary build folder"
     Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue

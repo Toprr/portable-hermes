@@ -21,6 +21,14 @@ Write-Host "-> Updating Hermes Agent (official updater)" -ForegroundColor Cyan
 Write-Host "   (on exFAT drives Hermes' own in-place Node build reports a symlink error; the builds below replace it)"
 & powershell -NoProfile -ExecutionPolicy Bypass -File $hermes update --yes
 $code = $LASTEXITCODE
+# Local models: Hermes re-pins llama.cpp with its updates but leaves an installed engine outdated
+# (new model formats then fail to load). Install the pinned build of every outdated engine.
+$outdated = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $hermes pm doctor |
+    ForEach-Object { if ("$_" -match '(llamacpp-[a-z]+): outdated') { $Matches[1] } })
+foreach ($engine in $outdated) {
+    Write-Host "-> Updating the local model server ($engine)" -ForegroundColor Cyan
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $hermes pm install $engine | Out-Host
+}
 # bash for the agent's terminal commands (Git for Windows from Hermes' package store, inside this folder)
 & powershell -NoProfile -ExecutionPolicy Bypass -File $hermes pm install git | Out-Host
 Write-Host "-> Checking the terminal UI and admin dashboard" -ForegroundColor Cyan
