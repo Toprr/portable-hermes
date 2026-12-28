@@ -52,7 +52,17 @@ switch ($Ui) {
     # --no-open: with webapp.public_url set (Tailscale) Hermes would open that address, which this
     # PC itself cannot reach (userspace Tailscale); open the local address instead.
     "web"       {
-        & $hermes webapp --skip-build --no-open
+        # A start right after a stop can hit "Access is denied" on data\gateway.lock (the old gateway or one
+        # of its child processes still holds it for a moment). Wait and try again instead of giving up.
+        for ($attempt = 1; $attempt -le 4; $attempt++) {
+            & $hermes webapp --skip-build --no-open
+            if (-not $LASTEXITCODE) { break }
+            Write-Host "Start attempt $attempt of 4 failed (exit $LASTEXITCODE)." -ForegroundColor Yellow
+            Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+                Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like "*$root*" -and $_.Name -match '^(python|node|tailscaled)' } |
+                ForEach-Object { Write-Host "  still running from this folder: $($_.Name) (PID $($_.ProcessId))" }
+            if ($attempt -lt 4) { Start-Sleep -Seconds 8 }
+        }
         # via the Windows shell: the browser gets the PC's own environment, not Hermes' TEMP/PATH on this drive
         if (-not $LASTEXITCODE -and -not $Background) { Start-Process explorer.exe -ArgumentList "http://127.0.0.1:9120/" }
     }
